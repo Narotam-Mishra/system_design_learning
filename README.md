@@ -23447,4 +23447,624 @@ Changes are independent. ✅
 
 ## 37. Build Chess Game | UML + Code (1:53:14)
 
+This transcript walks through the low-level design (LLD) of an online chess platform (a chess.com clone) where multiple users can play simultaneously, get matched by skill, chat during games, and follow standard chess rules. Below is a detailed breakdown with code examples and diagrams.
+
+---
+
+## 1. Introduction & Scope
+
+**Goal:** Build an online multiplayer chess platform (not offline chess) with:
+
+- Multiple users playing simultaneously
+- Matchmaking based on score
+- Full standard chess rules (extensible)
+- In-game chat (Mediator pattern)
+- Quit / win / draw handling
+
+**Prerequisites:** Basic knowledge of chess rules (how each piece moves). No need to be an expert.
+
+**Why this problem matters:**
+- Common LLD interview question (often a subset: just chess game, just matchmaking, or just chat room)
+- Real-world project combining multiple design patterns
+- Good practice for top-down design of board games
+
+---
+
+## 2. Requirements
+
+| # | Requirement | Details |
+|---|-------------|---------|
+| 1 | Multiple users play chess simultaneously | Multiple matches can run in parallel |
+| 2 | Score-based matchmaking | Each user has a score (start at 1000). Match with the user having minimum score difference |
+| 3 | Standard chess rules, but extensible | Only standard rules now; architecture should allow adding custom rules later |
+| 4 | In-match messaging | Chat room between the two players → **Mediator pattern** |
+| 5 | User can quit mid-match | Quitter loses points (e.g., −30), winner gains (e.g., +50); draw = no change |
+
+**Key insight from matchmaking:** Beginners shouldn't be matched with experts, so we maintain a list/queue of waiting users and match the new user with the one whose score is closest.
+
+**Why multiple matches fit naturally:** The main orchestrator (`GameManager`) holds a `Map<String, Match>` — matchId → Match — so many matches can be stored and tracked simultaneously.
+
+---
+
+## 3. Happy Flow
+
+1. User **U1** arrives and requests a match.
+2. U1 is placed in a **waiting queue** (U2, U3, U4 may already be waiting at different skill levels).
+3. Matchmaking algorithm compares scores → U1 (beginner) matches best with U2.
+4. Both are moved to a **separate room** containing:
+   - A chess **board** with pieces placed (white on one side, black on the other)
+   - A **chat room** (CR) where they can message each other
+5. They play turns (U1 moves, U2 moves, …), chatting as desired.
+6. Game ends by win, draw, or quit → one/both users leave the room → room is destroyed → users return to the **lobby/waiting area**.
+
+```
+U1 requests match
+       │
+       ▼
+ Waiting Queue [U2, U3, U4 ...]
+       │  (score-based matching)
+       ▼
+ Match(U1, U2) created
+       │
+       ▼
+ Room: Board + Pieces + ChatRoom
+       │
+       ▼
+ Play turns → Win/Draw/Quit
+       │
+       ▼
+ Room destroyed → back to Lobby
+```
+
+---
+
+## 4. UML Design (Top-Down Approach)
+
+The instructor uses **top-down** design: start with the largest object and decompose.
+
+### 4.1 GameManager (Singleton — orchestration class)
+
+```java
+public class GameManager {
+    private static GameManager instance;
+    private Map<String, Match> allMatches;          // matchId → Match
+    private MatchmakingStrategy matchmakingStrategy;
+    private Queue<User> waitingQueue;               // users waiting for a match
+
+    private GameManager() {
+        this.allMatches = new HashMap<>();
+        this.waitingQueue = new LinkedList<>();
+    }
+
+    public static synchronized GameManager getInstance() {
+        if (instance == null) instance = new GameManager();
+        return instance;
+    }
+
+    public void requestMatch(User user) {
+        waitingQueue.add(user);
+        tryMatchmaking();
+    }
+
+    private void tryMatchmaking() {
+        // find pair with minimum score difference, create Match, remove from queue
+    }
+
+    public void endMatch(String matchId) {
+        allMatches.remove(matchId);
+    }
+}
+```
+
+**Diagram:**
+```
+GameManager (Singleton) ──1..*──► Match
+        │
+        └── waitingQueue: Queue<User>
+        └── allMatches: Map<String, Match>
+```
+
+### 4.2 User (Colleague)
+
+```java
+public class User extends Colleague {
+    private String userId;
+    private String name;
+    private int score;
+
+    public User(String userId, String name, int score, Mediator mediator) {
+        super(mediator);
+        this.userId = userId;
+        this.name = name;
+        this.score = score;
+    }
+
+    @Override
+    public void send(Message message) {
+        mediator.send(message, this);      // delegate to mediator
+    }
+
+    @Override
+    public void receive(Message message) {
+        System.out.println(name + " received: " + message.getContent());
+    }
+}
+```
+
+### 4.3 Match (Mediator — concrete)
+
+```java
+public class Match extends Mediator {
+    private String matchId;
+    private User blackUser;
+    private User whiteUser;
+    private Board board;
+    private ChessRules rules;
+    private GameStatus status;
+
+    public Match(String matchId, User black, User white) {
+        this.matchId = matchId;
+        this.blackUser = black;
+        this.whiteUser = white;
+        this.board = new Board();          // 8x8 initialized
+        this.rules = new StandardRules();
+        this.status = GameStatus.IN_PROGRESS;
+        black.setMediator(this);
+        white.setMediator(this);
+    }
+
+    @Override
+    public void send(Message message, User sender) {
+        // deliver to the *other* user only
+        User receiver = (sender == blackUser) ? whiteUser : blackUser;
+        receiver.receive(message);
+    }
+
+    @Override
+    public void addUser(User user) {
+        // max 2 users — not really needed; tweak of standard pattern
+    }
+
+    @Override
+    public void removeUser(User user) {
+        // if one leaves, end the match → return both to lobby
+        this.status = GameStatus.COMPLETED;
+        GameManager.getInstance().endMatch(matchId);
+    }
+}
+```
+
+> **Note on the "tweak":** In standard Mediator, `addUser`/`removeUser` maintain a list. Here a match has **exactly two** users (`blackUser`, `whiteUser`), so `addUser` is essentially a no-op and `removeUser` triggers match termination when either player leaves.
+
+### 4.4 Mediator / Colleague interfaces
+
+```java
+public abstract class Mediator {
+    public abstract void send(Message message, User user);
+    public abstract void addUser(User user);
+    public abstract void removeUser(User user);
+}
+
+public abstract class Colleague {
+    protected Mediator mediator;
+
+    public Colleague(Mediator mediator) { this.mediator = mediator; }
+    public void setMediator(Mediator mediator) { this.mediator = mediator; }
+    public abstract void send(Message message);
+    public abstract void receive(Message message);
+}
+```
+
+### 4.5 Board (dumb object — no chess rules)
+
+```java
+public class Board {
+    private Piece[][] grid;                          // 8x8
+    private Map<Position, Piece> piecePositions;     // O(1) lookup
+
+    public Board() {
+        this.grid = new Piece[8][8];
+        this.piecePositions = new HashMap<>();
+        initialize();
+    }
+
+    private void initialize() {
+        // place 16 white + 16 black pieces on starting rows
+    }
+
+    public void placePiece(Piece piece, Position pos) {
+        grid[pos.getRow()][pos.getCol()] = piece;
+        piecePositions.put(pos, piece);
+    }
+
+    public void removePiece(Position pos) {
+        grid[pos.getRow()][pos.getCol()] = null;
+        piecePositions.remove(pos);
+    }
+
+    public Piece getPiece(Position pos) {
+        return piecePositions.get(pos);
+    }
+
+    public boolean isOccupied(Position pos) {
+        return piecePositions.containsKey(pos);
+    }
+
+    public void movePiece(Position from, Position to) {
+        Piece piece = removeAndGet(from);
+        // capture handling is done by caller/Match using rules
+        placePiece(piece, to);
+    }
+
+    public void display() { /* print board to console */ }
+}
+```
+
+**Responsibility split (important):** The board does **not** know chess rules. It only manages pieces — place, remove, get, move, occupancy, display. Validity, check, checkmate, stalemate are the `ChessRules` hierarchy's job. This is **Single Responsibility Principle** and keeps the board a "dumb" data structure.
+
+### 4.6 Position
+
+```java
+public class Position {
+    private int row;
+    private int col;
+
+    public Position(int row, int col) { this.row = row; this.col = col; }
+
+    public boolean isValid() {
+        return row >= 0 && row < 8 && col >= 0 && col < 8;
+    }
+    // getters...
+}
+```
+
+### 4.7 Piece hierarchy (abstract + 6 concrete classes)
+
+```java
+public enum Color { BLACK, WHITE }
+
+public enum PieceType { KING, QUEEN, ROOK, BISHOP, KNIGHT, PAWN }
+
+public abstract class Piece {
+    protected Color color;
+    protected PieceType type;
+    protected boolean isMoved;   // for pawn 2-step, castling, etc.
+
+    public Piece(Color color, PieceType type) {
+        this.color = color;
+        this.type = type;
+        this.isMoved = false;
+    }
+
+    public abstract List<Position> getPossibleMoves(Board board, Position current);
+    public abstract PieceType getPieceType();
+    // getters/setters for color, isMoved...
+}
+```
+
+**Concrete classes:** `King`, `Queen`, `Rook`, `Bishop`, `Knight`, `Pawn` — each overrides `getPossibleMoves` and `getPieceType`.
+
+- **King:** one step in any of 8 directions.
+- **Queen:** any distance in 8 directions.
+- **Rook:** any distance along row/column.
+- **Bishop:** any distance along diagonals.
+- **Knight:** L-shape (2+1).
+- **Pawn:** forward 1 (or 2 on first move); diagonal capture.
+
+### 4.8 PieceFactory
+
+```java
+public class PieceFactory {
+    public static Piece createPiece(PieceType type, Color color) {
+        switch (type) {
+            case KING:   return new King(color);
+            case QUEEN:  return new Queen(color);
+            case ROOK:   return new Rook(color);
+            case BISHOP: return new Bishop(color);
+            case KNIGHT: return new Knight(color);
+            case PAWN:   return new Pawn(color);
+            default: throw new IllegalArgumentException("Unknown piece type");
+        }
+    }
+}
+```
+
+### 4.9 Move
+
+```java
+public class Move {
+    private Position from;
+    private Position to;
+    private Piece piece;
+    private Piece capturedPiece;   // null if none
+
+    // constructor + getters
+}
+```
+
+A move carries all context needed to validate it: **from, to, which piece, and what (if anything) is captured**.
+
+### 4.10 ChessRules hierarchy
+
+```java
+public abstract class ChessRules {
+    public abstract boolean isValidMove(Move move, Board board);
+    public abstract boolean isInCheck(Color color, Board board);
+    public abstract boolean isCheckmate(Color color, Board board);
+    public abstract boolean isStalemate(Color color, Board board);
+    public abstract boolean wouldCauseCheck(Color color, Move move, Board board);
+}
+
+public class StandardRules extends ChessRules {
+    @Override
+    public boolean isValidMove(Move move, Board board) {
+        Piece piece = board.getPiece(move.getFrom());
+        if (piece == null) return false;
+
+        List<Position> possible = piece.getPossibleMoves(board, move.getFrom());
+        if (!possible.contains(move.getTo())) return false;
+
+        // a move that leaves your own king in check is invalid
+        return !wouldCauseCheck(piece.getColor(), move, board);
+    }
+
+    @Override
+    public boolean isInCheck(Color color, Board board) {
+        // find king of `color`, check if any enemy piece attacks it
+        return false; // implementation omitted
+    }
+
+    @Override
+    public boolean isCheckmate(Color color, Board board) {
+        // in check AND no legal move to escape
+        return false;
+    }
+
+    @Override
+    public boolean isStalemate(Color color, Board board) {
+        // not in check BUT no legal move exists
+        return false;
+    }
+
+    @Override
+    public boolean wouldCauseCheck(Color color, Move move, Board board) {
+        // simulate the move on a copy; if own king becomes attacked → true
+        return false;
+    }
+}
+```
+
+**`wouldCauseCheck` is crucial** for showing only *legal* valid moves in the UI. Example: a white knight pinned in front of its own king by an enemy queen has **zero** valid moves — moving it would expose the king. Online chess UIs must not show such moves.
+
+### 4.11 GameStatus
+
+```java
+public enum GameStatus {
+    WAITING,
+    IN_PROGRESS,
+    PAUSED,
+    COMPLETED,
+    DRAW
+}
+```
+
+---
+
+## 5. Class Diagram (Mermaid)
+
+```mermaid
+classDiagram
+    class GameManager {
+        -Map~String,Match~ allMatches
+        -Queue~User~ waitingQueue
+        +getInstance()
+        +requestMatch(User)
+        +endMatch(String)
+    }
+
+    class Mediator {
+        <<abstract>>
+        +send(Message, User)
+        +addUser(User)
+        +removeUser(User)
+    }
+
+    class Colleague {
+        <<abstract>>
+        #Mediator mediator
+        +send(Message)
+        +receive(Message)
+    }
+
+    class Match {
+        -String matchId
+        -User blackUser
+        -User whiteUser
+        -Board board
+        -ChessRules rules
+        -GameStatus status
+    }
+
+    class User {
+        -String userId
+        -String name
+        -int score
+    }
+
+    class Board {
+        -Piece[][] grid
+        -Map~Position,Piece~ piecePositions
+        +initialize()
+        +placePiece(Piece,Position)
+        +removePiece(Position)
+        +getPiece(Position)
+        +isOccupied(Position)
+        +movePiece(Position,Position)
+        +display()
+    }
+
+    class Position {
+        -int row
+        -int col
+        +isValid()
+    }
+
+    class Move {
+        -Position from
+        -Position to
+        -Piece piece
+        -Piece capturedPiece
+    }
+
+    class Piece {
+        <<abstract>>
+        #Color color
+        #PieceType type
+        #boolean isMoved
+        +getPossibleMoves(Board,Position)*
+        +getPieceType()*
+    }
+
+    class King
+    class Queen
+    class Rook
+    class Bishop
+    class Knight
+    class Pawn
+
+    class PieceFactory {
+        +createPiece(PieceType,Color)$
+    }
+
+    class ChessRules {
+        <<abstract>>
+        +isValidMove(Move,Board)*
+        +isInCheck(Color,Board)*
+        +isCheckmate(Color,Board)*
+        +isStalemate(Color,Board)*
+        +wouldCauseCheck(Color,Move,Board)*
+    }
+
+    class StandardRules
+
+    GameManager "1" --> "*" Match : manages
+    GameManager --> "*" User : waitingQueue
+    Match --|> Mediator
+    User --|> Colleague
+    Match --> "2" User : black + white
+    Match --> "1" Board
+    Match --> "1" ChessRules
+    Colleague --> Mediator
+    Board "1" --> "*" Piece : grid
+    Board "1" --> "*" Position : map key
+    King --|> Piece
+    Queen --|> Piece
+    Rook --|> Piece
+    Bishop --|> Piece
+    Knight --|> Piece
+    Pawn --|> Piece
+    PieceFactory ..> Piece : creates
+    StandardRules --|> ChessRules
+    ChessRules ..> Move
+    ChessRules ..> Board
+```
+
+---
+
+## 6. Design Patterns Used
+
+| Pattern | Where | Why |
+|---------|-------|-----|
+| **Singleton** | `GameManager` | Single entry point / orchestrator for the whole application |
+| **Mediator** | `Match` (mediator) ↔ `User` (colleagues) | Users don't talk directly; chat goes through the match. Also naturally scopes chat to a match |
+| **Factory** | `PieceFactory` | Centralized creation of the 6 piece types based on `PieceType` + `Color` |
+| **Strategy (implicit)** | `ChessRules` / `StandardRules` | Allows extending with custom rule sets later (open/closed principle) |
+| **Template Method (implicit)** | `Piece.getPossibleMoves` abstract + concrete overrides | Each piece type defines its own move generation |
+
+---
+
+## 7. Key Design Decisions & Rationale
+
+1. **Top-down design** — Start from `GameManager`, then `Match`, then `Board`, then `Piece`. Board games are easier to decompose top-down because the larger components guide what smaller ones are needed.
+
+2. **GameManager is Singleton** — It's the single orchestration entry point. (The instructor notes you could also make it static, but chose Singleton.)
+
+3. **Match is the Mediator, not GameManager** — GameManager manages many matches; a `Match` manages exactly two users. Making GameManager the mediator would over-couple chat to global matchmaking.
+
+4. **Board is a "dumb" object** — It only knows *how to store/manage pieces*, not *chess rules*. Rules live in a separate `ChessRules` hierarchy. This is SRP and keeps `Board` testable/simple. Board methods: `initialize`, `placePiece`, `removePiece`, `getPiece`, `isOccupied`, `movePiece`, `display`.
+
+5. **Two data structures in Board** — A `Piece[][]` grid (for display / iteration) plus a `Map<Position, Piece>` (for O(1) position lookup). Maps make game lookups fast.
+
+6. **`Position` as a class, not a `Pair`** — Pairs become ambiguous (`first`/`second`); a named class with `row`, `col`, and `isValid()` is clearer and safer.
+
+7. **`Move` as a class, not just from/to** — It bundles `from`, `to`, `piece`, and `capturedPiece`. This gives rules everything needed to validate a move (including capture checks) in one object.
+
+8. **`isMoved` on the base `Piece`** — Needed for pawn first-move 2-step and castling. Kept generic in the parent class rather than only on `Pawn`, in case future rules need it.
+
+9. **`wouldCauseCheck`** — Needed so `getPossibleMoves` only shows moves that don't leave your own king in check (pinned pieces show zero moves). This is why `isValidMove` internally calls it.
+
+10. **Extensibility (Open/Closed)** — `ChessRules` is abstract with `StandardRules` concrete. Custom rule sets (e.g., 3-player chess, 4-player chess) can be added later without modifying `Board` or `Piece` base classes.
+
+11. **Quit handling** — If a user quits mid-match, that user loses points (e.g., −30) and the winner gains (e.g., +50). Draw = no change. If either player leaves the chat room, the room is destroyed and both return to the lobby.
+
+---
+
+## 8. Method Inventory (recap)
+
+**GameManager:** `getInstance()`, `requestMatch(User)`, `tryMatchmaking()`, `endMatch(matchId)`
+
+**Match:** `send(Message, User)`, `addUser(User)`, `removeUser(User)`, game-state helpers
+
+**Board:** `initialize()`, `placePiece()`, `removePiece()`, `getPiece()`, `isOccupied()`, `movePiece()`, `display()`
+
+**Piece (abstract):** `getPossibleMoves(Board, Position)`, `getPieceType()`
+
+**ChessRules (abstract):** `isValidMove(Move, Board)`, `isInCheck(Color, Board)`, `isCheckmate(Color, Board)`, `isStalemate(Color, Board)`, `wouldCauseCheck(Color, Move, Board)`
+
+**Position:** `isValid()`
+
+**PieceFactory:** `createPiece(PieceType, Color)`
+
+---
+
+## 9. Interview Angle
+
+The transcript ends by noting that in a real LLD interview you'll rarely be asked for the *whole* chess.com clone. Instead you may get one of these smaller problems:
+
+- Design a chess game (Board + Piece + Rules)
+- Design a matchmaking algorithm (score-based)
+- Design a chat room using Mediator pattern
+
+This project is presented as a combined real-world example so you see how all pieces fit together.
+
+---
+
+## 10. Notes / Caveats from the Transcript
+
+- The transcript cuts off mid-discussion of `GameStatus` enum values (it lists `WAITING`, `IN_PROGRESS`, `PAUSED`, `COMPLETED`, plus draw handling). The rest of the implementation (move validation details, check/checkmate algorithms, UI wiring) is beyond the provided text.
+- The instructor deliberately keeps only **standard rules** in the concrete `StandardRules` implementation; custom rules are mentioned as a future extension point via the abstract `ChessRules`.
+- The `addUser`/`removeUser` methods in the `Mediator` are described as needing a "tweak" because a chess match has exactly two fixed users (`blackUser`, `whiteUser`) rather than a dynamic list. `removeUser` effectively terminates the match and sends both users back to the lobby.
+
+---
+
+## Summary
+
+This tutorial designs a chess.com clone using a **top-down LLD approach**, producing a layered architecture:
+
+```
+GameManager (Singleton)
+   └── Match (Mediator)  ──►  User (Colleague) × 2
+         ├── Board  ──►  Piece (abstract) ──► King/Queen/Rook/Bishop/Knight/Pawn
+         │             └── PieceFactory
+         ├── ChessRules (abstract) ──► StandardRules
+         │             └── Move, Position
+         └── GameStatus
+```
+
+Core patterns: **Singleton** (GameManager), **Mediator** (Match ↔ User for chat), **Factory** (PieceFactory), **Strategy/Template** (ChessRules, Piece subclasses). The board is a *dumb* data structure; all rule logic lives in the `ChessRules` hierarchy, with `wouldCauseCheck` enabling accurate move highlighting.
+
+---
+
+## 38. Visitor Design Pattern | UML + Code (40:53)
+
 summaries system design tutorial transcript in details along with useful code examples and diagrams
