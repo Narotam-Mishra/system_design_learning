@@ -24067,4 +24067,263 @@ Core patterns: **Singleton** (GameManager), **Mediator** (Match ↔ User for cha
 
 ## 38. Visitor Design Pattern | UML + Code (40:53)
 
+## 1. The Problem It Solves
+
+You have a class (e.g., `DocumentElement`) with methods `M1`, `M2`. New requirements keep arriving: add `M3`, `M4`, … Each new operation forces you to **open and modify the same class**.
+
+**Violations that occur:**
+- **OCP (Open/Closed Principle)** — class should be open for extension, closed for modification, but you keep modifying it.
+- **SRP (Single Responsibility Principle)** — the class ends up handling many different responsibilities, so it has multiple reasons to change.
+- **Complexity** — many methods → hard to unit test each one properly.
+- **Ripple effect** — if `DocumentElement` is abstract, *every child class* (`TextFile`, `Image`, `Video`) must also be modified.
+
+> Core design-pattern rule: **"Extract what changes."** Encapsulate the varying part (the operations) outside the element hierarchy.
+
+---
+
+## 2. The Example: Document File System
+
+We model documents with a hierarchy:
+
+```
+            DocumentElement (abstract)
+                   |
+     ┌─────────────┼─────────────┐
+  TextFile       Image         Video
+```
+
+Operations being added over time:
+1. `calculateSize()`
+2. `compress()`
+3. `scanForVirus()`
+4. … (keeps growing)
+
+**Key assumption:** The *number of document types* (Text, Image, Video) is **fixed / rarely changes**. What changes frequently is the *number of operations*.
+
+---
+
+## 3. How Visitor Pattern Restructures This
+
+Visitor extracts all operations into a **separate visitor hierarchy**, leaving the element hierarchy with just one method: `accept(IVisitor)`.
+
+### UML Diagram (from transcript)
+
+```
+       «interface»                        «interface»
+        IVisitor                           IElement
+       + visit(TextFile)                  + accept(IVisitor)
+       + visit(Image)                          ▲
+       + visit(Video)                           │
+              ▲                    ┌────────────┼────────────┐
+              │                 TextFile      Image        Video
+    ┌─────────┼──────────┐      + accept(v)  + accept(v)  + accept(v)
+    │         │          │         │             │            │
+SizeCalc  Compress  ScanVirus    v.visit(this) v.visit(this) v.visit(this)
+Visitor    Visitor    Visitor
+```
+
+**Element side (fixed):**
+```java
+abstract class DocumentElement {
+    abstract void accept(IVisitor v);
+}
+
+class TextFile extends DocumentElement {
+    void accept(IVisitor v) { v.visit(this); }   // "this" = TextFile reference
+}
+
+class Image extends DocumentElement {
+    void accept(IVisitor v) { v.visit(this); }
+}
+
+class Video extends DocumentElement {
+    void accept(IVisitor v) { v.visit(this); }
+}
+```
+
+**Visitor side (grows freely):**
+```java
+interface IVisitor {
+    void visit(TextFile t);
+    void visit(Image i);
+    void visit(Video v);
+}
+
+class SizeCalculationVisitor implements IVisitor {
+    void visit(TextFile t) { /* text-file size logic */ }
+    void visit(Image i)    { /* image size logic    */ }
+    void visit(Video v)    { /* video size logic    */ }
+}
+
+class CompressionVisitor implements IVisitor {
+    void visit(TextFile t) { /* compress text  */ }
+    void visit(Image i)    { /* compress image */ }
+    void visit(Video v)    { /* compress video */ }
+}
+
+class ScanVirusVisitor implements IVisitor {
+    void visit(TextFile t) { /* scan text  */ }
+    void visit(Image i)    { /* scan image */ }
+    void visit(Video v)    { /* scan video */ }
+}
+```
+
+**Client usage:**
+```java
+DocumentElement file1 = new TextFile("notes.txt");
+
+file1.accept(new SizeCalculationVisitor());   // calculates size
+file1.accept(new CompressionVisitor());       // compresses
+file1.accept(new ScanVirusVisitor());         // scans for viruses
+```
+
+**Adding a new operation** (e.g., `EncryptVisitor`) requires **zero changes** to `DocumentElement` or any of its children — just create a new visitor class.
+
+---
+
+## 4. Double Dispatch — What It Actually Means
+
+Visitor is described as using **double dispatch**: *two references together* decide which `visit` method runs.
+
+Walking through `file1.accept(new SizeCalculationVisitor())` where `file1` is a `TextFile`:
+
+```
+Reference 1: file1 (TextFile)  →  determines which accept() runs
+                                   → TextFile.accept(IVisitor v)
+                                   → calls v.visit(this)
+
+Reference 2: v (SizeCalculationVisitor) + this (TextFile)
+             → determines WHICH overloaded visit() runs
+             → SizeCalculationVisitor.visit(TextFile)
+```
+
+So:
+
+| Dispatch step | Reference used | Decides |
+|---|---|---|
+| 1st | `file1` (element) | Which `accept()` executes |
+| 2nd | `visitor` + `this` (concrete element type) | Which overloaded `visit()` executes |
+
+Normally (single dispatch), one reference (the receiver) picks the method. Here, element type *and* visitor type together pick it. That's all "double dispatch" means.
+
+---
+
+## 5. Standard UML (Generic Form)
+
+```
+Client ──has──► IElement ◄──implements── ConcreteElement
+  │                  │                        │
+  │            + accept(IVisitor)        + accept(IVisitor v) {
+  │                                          v.visit(this);
+  │                                       }
+  │
+  └──has──► IVisitor ◄──implements── ConcreteVisitor
+                  │                        │
+          + visit(ConcreteElement)   + visit(ConcreteElement e) {
+                                          // operation logic
+                                       }
+```
+
+- `IElement` has exactly one method: `accept`.
+- `IVisitor` has one `visit` overload per concrete element type (3 elements → 3 overloads).
+- If a new element type were added, `IVisitor` would need another overload — *that's why the pattern assumes element types are fixed.*
+
+---
+
+## 6. Visitor vs. Strategy (Common Interview Question)
+
+Both can look similar (a "strategy-like" interface implemented by multiple classes), but they solve **different problems**:
+
+### Strategy Pattern (Robot example)
+
+```java
+interface IFlyBehavior { void fly(); }
+
+class FlyWithWings implements IFlyBehavior { … }
+class FlyWithJet   implements IFlyBehavior { … }
+class NoFly        implements IFlyBehavior { … }
+
+class Robot {
+    IFlyBehavior flyStrategy;
+    ITalkBehavior talkStrategy;
+    IWalkBehavior walkStrategy;
+
+    void fly() { flyStrategy.fly(); }   // delegation
+}
+```
+
+- Number of behaviors (`fly`, `talk`, `walk`) is **fixed**.
+- Only the *ways of implementing each behavior* grow.
+- Adding a new *behavior* (e.g., `swim`) would break OCP inside `Robot`.
+
+### Visitor Pattern (Robot example)
+
+```java
+abstract class Robot {
+    abstract void accept(IVisitor v);
+}
+
+interface IVisitor {
+    void visit(Robot r);
+}
+
+class FlyVisitor  implements IVisitor { void visit(Robot r) { … } }
+class TalkVisitor implements IVisitor { void visit(Robot r) { … } }
+class WalkVisitor implements IVisitor { void visit(Robot r) { … } }
+class SwimVisitor implements IVisitor { void visit(Robot r) { … } }
+// adding more visitors = no change to Robot
+```
+
+- Number of operations (`fly`, `talk`, `walk`, `swim`, …) **keeps growing**.
+- The *way each operation is performed* is essentially fixed.
+- Adding an operation = just a new visitor class.
+
+### Comparison Table
+
+| Aspect | Strategy | Visitor |
+|---|---|---|
+| What varies | **How** a fixed set of behaviors is implemented | **Which** operations exist on elements |
+| What is fixed | Number of behaviors | Number of element types |
+| Change mechanism | New subclass of a strategy interface | New visitor class |
+| Coupling concern | Decouples algorithm from context object | Decouples operations from object structure |
+| Typical symptom of misuse | Adding *new behavior* keeps breaking the context class | Adding *new element type* forces changes in every visitor |
+
+> **Trade-off note:** If *both* behaviors and their implementations are changing, Strategy is often the simpler choice (code easier to read), accepting a small OCP break. Visitor is more complex but keeps the element hierarchy untouched.
+
+**A common misconception:** "Can't we just make size/compress/scan into strategies?" — No, because that inverts the pattern: strategies are for varying *implementations* of a fixed operation set, whereas here the *operation set itself* is what keeps growing.
+
+---
+
+## 7. Standard Definition
+
+> **Visitor Pattern:** Allows you to add new operations to existing class hierarchies **without changing their structure**. It separates the operation from the object it operates on.
+
+That's exactly what we did: extracted `calculateSize`, `compress`, `scanForVirus` out of the element classes into a visitor hierarchy, leaving the elements with only `accept`.
+
+---
+
+## 8. Real-World Use Cases
+
+| Domain | Why Visitor Fits |
+|---|---|
+| **Game rendering engines** | Operations like render, map-texture, collision, lighting keep getting added; entity types (mesh, sprite, particle) stay fixed. |
+| **Compilers / AST processing** | Abstract Syntax Trees have fixed node types; passes (type-checking, optimization, codegen) keep being added. Each pass = one visitor traversing the tree. |
+| **Document processing** (our example) | Files are stable types; operations (size, compress, virus-scan, encrypt, …) grow. |
+
+> Visitor is fairly **use-case specific** in real LLD interviews — apply it when you genuinely see "number of operations grows, element types stable."
+
+---
+
+## 9. Quick Recap
+
+- **Problem:** New operations on a class keep modifying it → OCP & SRP broken, class bloats.
+- **Solution:** Move operations out into a `Visitor` hierarchy; element keeps a single `accept(visitor)` that does `visitor.visit(this)`.
+- **Mechanism:** Double dispatch — element's `accept` picks via its concrete type; visitor's overloaded `visit` picks via the element reference passed.
+- **Precondition/assumption:** Element type count is stable; operation count is growing.
+- **vs. Strategy:** Strategy = fixed behaviors, varying implementations. Visitor = growing operations, fixed element types.
+
+---
+
+## 39. Memento Design Pattern | UML + Code (34:30)
+
 summaries system design tutorial transcript in details along with useful code examples and diagrams
