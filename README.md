@@ -24326,4 +24326,305 @@ That's exactly what we did: extracted `calculateSize`, `compress`, `scanForVirus
 
 ## 39. Memento Design Pattern | UML + Code (34:30)
 
+## 1. Core Concept
+
+The **Memento Design Pattern** is a behavioral pattern that provides the ability to:
+- Take **snapshots** of an object's state at various points in time
+- Store these snapshots for later retrieval
+- Restore an object to a previous state (undo/rollback functionality)
+
+### Why Use It?
+When an object's state changes repeatedly and you need to:
+- Track previous states
+- Roll back to a stable state if something goes wrong
+- Provide undo functionality
+
+---
+
+## 2. Three Key Components
+
+| Component | Role | Example |
+|-----------|------|---------|
+| **Originator** | The actual object whose state changes | Database |
+| **Memento** | The snapshot storing the state | DatabaseMemento |
+| **Caretaker** | Manages and stores mementos | TransactionManager |
+
+---
+
+## 3. Database Transaction Example
+
+### Problem Scenario
+
+In a database with rows and columns:
+
+```
+Row 1: ID=1001, Name="Aditya"
+Row 2: ID=2002, Name="Rohit"
+```
+
+**Transaction Goal:** Change ID 1001→102 AND Name "Aditya"→"Abhay"
+
+**Failure Case:** ID changes but Name update fails due to network issue
+
+**Result:** Inconsistent state (ID=102, Name="Aditya")
+
+**Solution:** Rollback to previous consistent state
+
+---
+
+## 4. UML Class Diagram
+
+```
+┌─────────────────┐         ┌─────────────────┐
+│   Originator    │         │    Memento      │
+│   (Database)    │         │                 │
+├─────────────────┤         ├─────────────────┤
+│ - records: Map  │         │ - data: Map     │
+├─────────────────┤         ├─────────────────┤
+│ + createMemento()│───────▶│ + getState()    │
+│ + restoreFrom   │         │ + setState()    │
+│   Memento(m)    │         └─────────────────┘
+│ + insert()      │                  ▲
+│ + update()      │                  │
+│ + remove()      │                  │
+└─────────────────┘                  │
+         ▲                           │
+         │                           │
+         │                  ┌────────┴────────┐
+         │                  │                 │
+         │         ┌────────┴────────┐        │
+         │         │   Caretaker     │        │
+         │         │(TransactionMgr) │        │
+         │         ├─────────────────┤        │
+         └─────────│ - backup: Memento│───────┘
+                   ├─────────────────┤
+                   │ + beginTxn(db)  │
+                   │ + commitTxn()   │
+                   │ + rollbackTxn() │
+                   └─────────────────┘
+```
+
+---
+
+## 5. Code Implementation
+
+### Memento Class
+
+```java
+public class DatabaseMemento {
+    private Map<String, String> data;
+    
+    public DatabaseMemento(Map<String, String> dbData) {
+        this.data = new HashMap<>(dbData);
+    }
+    
+    public Map<String, String> getState() {
+        return new HashMap<>(this.data);
+    }
+    
+    public void setState(Map<String, String> data) {
+        this.data = new HashMap<>(data);
+    }
+}
+```
+
+### Originator Class (Database)
+
+```java
+public class Database {
+    private Map<String, String> records;
+    
+    public Database() {
+        this.records = new HashMap<>();
+    }
+    
+    // CRUD Operations
+    public void insert(String key, String value) {
+        records.put(key, value);
+    }
+    
+    public void update(String key, String value) {
+        records.put(key, value);
+    }
+    
+    public void remove(String key) {
+        records.remove(key);
+    }
+    
+    // Memento Operations
+    public DatabaseMemento createMemento() {
+        return new DatabaseMemento(this.records);
+    }
+    
+    public void restoreFromMemento(DatabaseMemento memento) {
+        this.records = memento.getState();
+    }
+    
+    public void displayRecords() {
+        records.forEach((k, v) -> 
+            System.out.println(k + ": " + v));
+    }
+}
+```
+
+### Caretaker Class (TransactionManager)
+
+```java
+public class TransactionManager {
+    private DatabaseMemento backup = null;
+    
+    public void beginTransaction(Database db) {
+        if (backup != null) {
+            backup = null; // Clean previous backup
+        }
+        backup = db.createMemento();
+        System.out.println("Transaction started, backup created");
+    }
+    
+    public void commitTransaction() {
+        if (backup != null) {
+            backup = null;
+            System.out.println("Transaction committed successfully");
+        }
+    }
+    
+    public void rollbackTransaction(Database db) {
+        if (backup != null) {
+            db.restoreFromMemento(backup);
+            backup = null;
+            System.out.println("Transaction rolled back");
+        } else {
+            System.out.println("No backup available");
+        }
+    }
+}
+```
+
+### Client Code (Main)
+
+```java
+public class Main {
+    public static void main(String[] args) {
+        Database db = new Database();
+        TransactionManager txnManager = new TransactionManager();
+        
+        // Transaction 1: Success
+        txnManager.beginTransaction(db);
+        db.insert("user1", "Aditya");
+        db.insert("user2", "Rohit");
+        txnManager.commitTransaction();
+        
+        System.out.println("\nCurrent Records:");
+        db.displayRecords();
+        
+        // Transaction 2: Failure simulation
+        txnManager.beginTransaction(db);
+        db.insert("user3", "Saurav");
+        db.insert("user4", "Manish");
+        
+        System.out.println("\nAfter Insertions:");
+        db.displayRecords();
+        
+        // Simulating error - rollback needed
+        System.out.println("\nError occurred! Rolling back...");
+        txnManager.rollbackTransaction(db);
+        
+        System.out.println("\nAfter Rollback:");
+        db.displayRecords();
+    }
+}
+```
+
+### Output
+
+```
+Transaction started, backup created
+Transaction committed successfully
+
+Current Records:
+user1: Aditya
+user2: Rohit
+
+Transaction started, backup created
+
+After Insertions:
+user1: Aditya
+user2: Rohit
+user3: Saurav
+user4: Manish
+
+Error occurred! Rolling back...
+Transaction rolled back
+
+After Rollback:
+user1: Aditya
+user2: Rohit
+```
+
+---
+
+## 6. Flow Diagram
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│                        CLIENT                                │
+└──────────────────────────────────────────────────────────────┘
+         │
+         │ 1. beginTransaction(db)
+         ▼
+┌─────────────────┐    2. createMemento()    ┌─────────────────┐
+│  TransactionMgr │ ───────────────────────▶ │    Database     │
+│   (Caretaker)   │                          │  (Originator)   │
+│                 │ ◀─────────────────────── │                 │
+│  backup:Memento │    3. Returns Memento    └─────────────────┘
+└─────────────────┘                                   │
+         │                                            │
+         │ 4. perform operations                      │
+         │    (insert/update/delete)                  ▼
+         │                                  ┌─────────────────┐
+         │                                  │   DatabaseMemento│
+         │                                  │   (stores state) │
+         │                                  └─────────────────┘
+         │
+         │ 5a. commitTransaction()          6a. Delete backup
+         │     (if success)                     (no longer needed)
+         │
+         │ 5b. rollbackTransaction(db)      6b. restoreFromMemento()
+         │     (if failure)                     (restore state)
+         ▼
+```
+
+---
+
+## 7. Real-World Use Cases
+
+| Use Case | Description |
+|----------|-------------|
+| **Database Transactions** | Commit/rollback functionality |
+| **Git Version Control** | Store commits, rollback to previous commits |
+| **Text Editors** | Undo/Redo functionality (Ctrl+Z/Ctrl+Y) |
+| **Game Save States** | Save game progress, restore on death |
+| **Form Data Recovery** | Save draft, restore if session expires |
+
+---
+
+## 8. Standard Definition
+
+> "The Memento pattern provides the ability to take a snapshot of an object at various points in time and provides undo capabilities to restore to a previous state."
+
+---
+
+## 9. Key Takeaways
+
+1. **Encapsulation**: Caretaker doesn't know the internal structure of Memento
+2. **Single Responsibility**: Each component has one job
+3. **Originator** = Object to save
+4. **Memento** = Snapshot storage
+5. **Caretaker** = Snapshot manager
+6. **Use when**: You need rollback, undo, or state history functionality
+
+---
+
+## 40. Null Object Pattern | Anti-Patterns in System Design (25:47)
+
 summaries system design tutorial transcript in details along with useful code examples and diagrams
