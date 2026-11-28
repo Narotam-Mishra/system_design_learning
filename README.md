@@ -24627,4 +24627,581 @@ user2: Rohit
 
 ## 40. Null Object Pattern | Anti-Patterns in System Design (25:47)
 
+## Chapter 1: Introduction
+
+This final video in the system design series covers small but important topics that were not discussed earlier:
+- **Anti-Patterns** (design anti-patterns)
+- **Null Object Pattern** (a small but very useful design pattern)
+
+The instructor notes that we have already covered SOLID principles and design patterns, but anti-patterns are things you accidentally do in code that cause problems later. The Null Object Pattern is something you've likely already used without knowing it.
+
+---
+
+## Chapter 2: Anti-Patterns
+
+Anti-patterns are common mistakes or bad practices in software design that initially seem fine but cause problems (tight coupling, errors, maintenance issues) later. The video covers **9 anti-patterns**.
+
+### 2.1 God Object
+
+**Definition:** A class or object that handles too many responsibilities—a central hub through which most operations flow. It becomes tightly coupled with the entire application.
+
+**Problem:** If this class has a bug, the whole application fails. It violates the Single Responsibility Principle (SRP).
+
+**Diagram:**
+```
+        ┌─────────────────────────┐
+        │       Class A           │
+        │  (God Object)           │
+        │  ┌─────┐ ┌─────┐ ┌─────┐│
+        │  │ M1  │ │ M2  │ │ M3  ││  ... many methods
+        │  └─────┘ └─────┘ └─────┘│
+        └───────────┬─────────────┘
+                    │
+        ┌───────────┼───────────┐
+        ▼           ▼           ▼
+   ┌─────────┐ ┌─────────┐ ┌─────────┐
+   │ Class B │ │ Class C │ │ Class D │
+   └─────────┘ └─────────┘ └─────────┘
+   (Everything depends on A)
+```
+
+**Bad Code Example:**
+```java
+// God Object - handles everything
+public class ApplicationManager {
+    public void manageUsers() { /* ... */ }
+    public void manageOrders() { /* ... */ }
+    public void managePayments() { /* ... */ }
+    public void manageInventory() { /* ... */ }
+    public void sendEmails() { /* ... */ }
+    public void generateReports() { /* ... */ }
+    // ... dozens more methods
+}
+```
+
+**Good Code Example (Delegation):**
+```java
+// Orchestration object that only delegates
+public class ApplicationFacade {
+    private UserService userService;
+    private OrderService orderService;
+    private PaymentService paymentService;
+
+    public void addUser(User user) {
+        userService.addUser(user);  // delegates only
+    }
+    public void placeOrder(Order order) {
+        orderService.placeOrder(order);
+    }
+    // No complex logic here—just delegation
+}
+```
+
+**Nuance:** An orchestration object (Facade) that only delegates is **not** a God Object. But if it performs operations in each method before delegating, it becomes a God Object. In Spring Boot, a controller that only routes to services is fine; if it contains business logic, it's problematic.
+
+---
+
+### 2.2 Spaghetti Code
+
+**Definition:** Code so complicated that there is no clear entry point or exit point. Multiple classes depend on each other in circular or tangled ways.
+
+**Problem:** Extremely tight coupling, error-prone, hard to maintain.
+
+**Diagram:**
+```
+   ┌─────┐     ┌─────┐
+   │  A  │────▶│  C  │
+   └──┬──┘     └──┬──┘
+      │           │
+      ▼           ▼
+   ┌─────┐     ┌─────┐
+   │  B  │◀───▶│  D  │
+   └──┬──┘     └──┬──┘
+      │           │
+      └─────┬─────┘
+            ▼
+         ┌─────┐
+         │  A  │  (circular dependency)
+         └─────┘
+```
+
+**Bad Code Example:**
+```java
+class A { B b; C c; }
+class B { C c; D d; }
+class C { D d; A a; }  // circular!
+class D { A a; B b; }  // circular!
+```
+
+**Good Code Example:**
+```java
+// Clear layering, no circular dependencies
+class Controller { Service service; }
+class Service { Repository repository; }
+class Repository { Database db; }
+```
+
+---
+
+### 2.3 Hard Coding
+
+**Definition:** Embedding values directly in constructors or methods instead of using parameters, constants, or configuration.
+
+**Problem:** If the value needs to change, you must modify code everywhere.
+
+**Bad Code Example:**
+```java
+public class EmailService {
+    public void sendEmail() {
+        String host = "smtp.gmail.com";  // hard-coded!
+        int port = 587;                  // hard-coded!
+        String from = "admin@myapp.com"; // hard-coded!
+        // ...
+    }
+}
+```
+
+**Good Code Example:**
+```java
+public class EmailService {
+    private final String host;
+    private final int port;
+    private final String from;
+
+    public EmailService(String host, int port, String from) {
+        this.host = host;
+        this.port = port;
+        this.from = from;
+    }
+    // Or load from configuration/constants
+}
+```
+
+**Rule:** Avoid hard coding except for values that will **never** change.
+
+---
+
+### 2.4 Gold Plating / Over-Engineering
+
+**Definition:** Over-engineering the application by handling scenarios that will never occur, applying every design pattern and principle everywhere.
+
+**Problem:** Unnecessary complexity; code becomes harder to understand and maintain.
+
+**Bad Code Example:**
+```java
+// Over-engineered: strategy for something that never varies
+interface SortingStrategy { void sort(int[] arr); }
+class BubbleSort implements SortingStrategy { ... }
+class QuickSort implements SortingStrategy { ... }
+class MergeSort implements SortingStrategy { ... }
+
+class ArraySorter {
+    private SortingStrategy strategy;
+    // Even though the array is always small (size < 10)
+    // and bubble sort is always used
+}
+```
+
+**Good Code Example:**
+```java
+// Simple: just use what's needed
+class ArraySorter {
+    public void sort(int[] arr) {
+        Arrays.sort(arr);  // simple and sufficient
+    }
+}
+```
+
+**Rule:** Only make something a strategy if it **actually varies**. Don't over-apply patterns.
+
+---
+
+### 2.5 DRY (Do Not Repeat Yourself) Violation
+
+**Definition:** Copy-pasting code across methods instead of extracting shared logic.
+
+**Problem:** If the repeated logic changes, you must update every copy.
+
+**Bad Code Example:**
+```java
+class ReportService {
+    public void generateUserReport() {
+        // validation
+        if (user == null) throw new IllegalArgumentException();
+        // formatting
+        String header = "USER REPORT";
+        // ...
+    }
+    public void generateOrderReport() {
+        // same validation copied
+        if (user == null) throw new IllegalArgumentException();
+        // same formatting copied
+        String header = "ORDER REPORT";
+        // ...
+    }
+}
+```
+
+**Good Code Example:**
+```java
+class ReportService {
+    private void validate(User user) {
+        if (user == null) throw new IllegalArgumentException();
+    }
+    private String formatHeader(String title) {
+        return title.toUpperCase();
+    }
+    public void generateUserReport() {
+        validate(user);
+        String header = formatHeader("user report");
+        // ...
+    }
+    public void generateOrderReport() {
+        validate(user);
+        String header = formatHeader("order report");
+        // ...
+    }
+}
+```
+
+**Rule:** Extract repeated code into a separate method, utility class, or hierarchy.
+
+---
+
+### 2.6 Constructor Overloading / Telescoping Constructor
+
+**Definition:** Creating many overloaded constructors, leading to a "telescoping" chain.
+
+**Problem:** Hard to read, error-prone, difficult to know which constructor to use.
+
+**Bad Code Example:**
+```java
+public class User {
+    private String name;
+    private int age;
+    private String email;
+    private String address;
+    private String phone;
+
+    public User(String name) { this(name, 0); }
+    public User(String name, int age) { this(name, age, null); }
+    public User(String name, int age, String email) { this(name, age, email, null); }
+    public User(String name, int age, String email, String address) {
+        this(name, age, email, address, null);
+    }
+    public User(String name, int age, String email, String address, String phone) {
+        // actual initialization
+    }
+}
+```
+
+**Good Code Example (Builder Pattern):**
+```java
+public class User {
+    private final String name;
+    private final int age;
+    private final String email;
+    // ...
+
+    private User(Builder builder) {
+        this.name = builder.name;
+        this.age = builder.age;
+        this.email = builder.email;
+    }
+
+    public static class Builder {
+        private String name;
+        private int age;
+        private String email;
+
+        public Builder name(String name) { this.name = name; return this; }
+        public Builder age(int age) { this.age = age; return this; }
+        public Builder email(String email) { this.email = email; return this; }
+        public User build() { return new User(this); }
+    }
+}
+// Usage: new User.Builder().name("Alice").age(30).build();
+```
+
+**Solution:** Use the **Builder Design Pattern**.
+
+---
+
+### 2.7 Overuse of Getters and Setters
+
+**Definition:** Generating getters and setters for every private field without considering whether they are needed.
+
+**Problem:** Defeats the purpose of encapsulation (fields were private for a reason). Setters without validation allow invalid states.
+
+**Bad Code Example:**
+```java
+public class BankAccount {
+    private double balance;
+    private String owner;
+
+    // Auto-generated for every field—no validation!
+    public double getBalance() { return balance; }
+    public void setBalance(double balance) { this.balance = balance; } // can set negative!
+    public String getOwner() { return owner; }
+    public void setOwner(String owner) { this.owner = owner; }
+}
+```
+
+**Good Code Example:**
+```java
+public class BankAccount {
+    private double balance;  // no setter—only deposit/withdraw
+    private final String owner; // no setter—immutable
+
+    public double getBalance() { return balance; } // getter OK
+    public void deposit(double amount) {
+        if (amount <= 0) throw new IllegalArgumentException();
+        balance += amount;
+    }
+    public void withdraw(double amount) {
+        if (amount <= 0 || amount > balance) throw new IllegalArgumentException();
+        balance -= amount;
+    }
+}
+```
+
+**Rule:** Only provide getters/setters where they make sense. Use them for validation and control.
+
+---
+
+### 2.8 Premature Optimization
+
+**Definition:** Optimizing code before it works correctly.
+
+**Problem:** Wastes time, adds complexity, and often optimizes the wrong thing.
+
+**Principle:** **"Make it work, then make it fast."**
+
+**Example (DSA context):**
+- First, write a brute-force O(n²) solution that works.
+- Then, optimize to O(n log n) if needed.
+
+**Bad Approach:**
+```java
+// Trying to be clever before verifying correctness
+public int[] sort(int[] arr) {
+    // complex optimized algorithm with bugs
+    // that doesn't even sort correctly
+}
+```
+
+**Good Approach:**
+```java
+// Step 1: Make it work
+public int[] sort(int[] arr) {
+    return Arrays.sort(arr); // correct, simple
+}
+// Step 2 (only if needed): optimize
+```
+
+**Rule:** First ensure correctness, then measure, then optimize.
+
+---
+
+### 2.9 Inheritance Overuse
+
+**Definition:** Using inheritance for everything, creating deep hierarchies.
+
+**Problem:** Complex hierarchies, tight coupling, fragile base class problem.
+
+**Bad Code Example:**
+```java
+class Animal { }
+class Mammal extends Animal { }
+class Dog extends Mammal { }
+class Puppy extends Dog { }
+// Deep hierarchy—changes ripple through
+```
+
+**Good Code Example (Composition over Inheritance):**
+```java
+interface FlyBehavior { void fly(); }
+class FlyWithWings implements FlyBehavior { ... }
+class NoFly implements FlyBehavior { ... }
+
+class Robot {
+    private FlyBehavior flyBehavior;  // composition (has-a)
+    public void performFly() { flyBehavior.fly(); }
+}
+```
+
+**Patterns that reduce inheritance:**
+- **Strategy Pattern** – composition for varying behavior
+- **Visitor Pattern** – operations without modifying hierarchy
+- **Bridge Pattern** – separate abstraction from implementation
+
+**Rule:** Use inheritance only for abstract classes; prefer composition (`has-a`) for concrete implementations.
+
+---
+
+### Summary of 9 Anti-Patterns
+
+| # | Anti-Pattern | Core Problem | Solution |
+|---|--------------|--------------|----------|
+| 1 | God Object | One class does everything | Delegate to specialized classes |
+| 2 | Spaghetti Code | Tangled dependencies | Clear layering, no circular deps |
+| 3 | Hard Coding | Values embedded in code | Parameters, constants, config |
+| 4 | Gold Plating | Over-engineering | Only handle real scenarios |
+| 5 | DRY Violation | Copy-pasted code | Extract shared logic |
+| 6 | Constructor Overloading | Telescoping constructors | Builder pattern |
+| 7 | Overuse of Getters/Setters | Broken encapsulation | Only needed accessors, validation |
+| 8 | Premature Optimization | Optimizing before working | Make it work, then make it fast |
+| 9 | Inheritance Overuse | Deep hierarchies | Composition over inheritance |
+
+---
+
+## Chapter 3: Null Object Pattern
+
+### What is it?
+
+The Null Object Pattern says: **Avoid null checks** (`if (obj != null)`) by providing a "null object"—a do-nothing implementation—instead of `null`.
+
+### Why avoid null checks?
+
+1. **Easy to forget** → NullPointerException
+2. **Violates "Replace conditionals with polymorphism"** – OOP prefers polymorphism over `if/else`
+3. **Repetitive** – same null check everywhere
+
+### UML Diagram
+
+```
+        ┌─────────────────────┐
+        │   «abstract»        │
+        │   AbstractClass     │
+        │  + m1(): void       │
+        └──────────┬──────────┘
+                   │
+        ┌──────────┴──────────┐
+        ▼                     ▼
+┌───────────────┐     ┌─────────────────┐
+│ ConcreteClass │     │   NullObject    │
+│ + m1(): void  │     │ + m1(): void    │
+│  (real logic) │     │  (empty)        │
+└───────────────┘     └─────────────────┘
+```
+
+### Code Example
+
+**Without Null Object Pattern:**
+```java
+// Client must check for null everywhere
+public void doSomething(AbstractClass obj) {
+    if (obj != null) {   // repetitive null check
+        obj.m1();
+    }
+}
+```
+
+**With Null Object Pattern:**
+```java
+// Abstract class
+public abstract class AbstractClass {
+    public abstract void m1();
+}
+
+// Concrete implementation
+public class ConcreteClass extends AbstractClass {
+    @Override
+    public void m1() {
+        System.out.println("Real implementation");
+    }
+}
+
+// Null Object – does nothing
+public class NullObject extends AbstractClass {
+    @Override
+    public void m1() {
+        // empty – do nothing
+    }
+}
+
+// Client – no null check needed!
+public class Client {
+    private AbstractClass obj;
+
+    public Client(AbstractClass obj) {
+        // If caller has nothing, pass NullObject instead of null
+        this.obj = (obj != null) ? obj : new NullObject();
+    }
+
+    public void execute() {
+        obj.m1();  // always safe
+    }
+}
+```
+
+### Real Examples from Earlier Videos
+
+**1. Strategy Pattern – Robot Example:**
+- Robots that can fly: `FlyWithWings`, `FlyWithJet`
+- Robots that **cannot** fly: `NoFlyBehavior` (Null Object)
+- Without it: `if (flyStrategy != null) flyStrategy.fly();`
+- With it: `flyStrategy.fly();` — `NoFlyBehavior.fly()` does nothing.
+
+```java
+interface FlyStrategy { void fly(); }
+class FlyWithWings implements FlyStrategy {
+    public void fly() { System.out.println("Flying with wings"); }
+}
+class NoFlyBehavior implements FlyStrategy {
+    public void fly() { /* do nothing */ }
+}
+
+class Robot {
+    private FlyStrategy flyStrategy = new NoFlyBehavior(); // default
+    public void performFly() { flyStrategy.fly(); } // no null check
+}
+```
+
+**2. Command Pattern – Remote Control:**
+- Commands: `LightOnCommand`, `LightOffCommand`, etc.
+- Unassigned buttons: `NoCommand` (Null Object)
+- Without it: `if (command != null) command.execute();`
+- With it: `command.execute();` — `NoCommand.execute()` does nothing.
+
+```java
+interface Command { void execute(); }
+class NoCommand implements Command {
+    public void execute() { /* do nothing */ }
+}
+class RemoteControl {
+    private Command[] buttons = new Command[7];
+    public RemoteControl() {
+        for (int i = 0; i < 7; i++) buttons[i] = new NoCommand();
+    }
+    public void pressButton(int slot) {
+        buttons[slot].execute(); // no null check
+    }
+}
+```
+
+### Key Benefits
+
+- **No NullPointerException** – object is always present
+- **No repetitive null checks** – cleaner client code
+- **Polymorphism replaces conditionals** – aligns with OOP principles
+- **Liskov Substitution Principle preserved** – NullObject is a valid substitute
+
+### When to use
+
+- When an object can be "absent" but client code shouldn't care
+- When you find yourself writing `if (x != null)` repeatedly
+- Default behavior for uninitialized strategies, commands, listeners, etc.
+
+---
+
+## Final Conclusion
+
+- **Anti-patterns** are accidental bad practices; avoiding them leads to loosely coupled, maintainable code.
+- The **9 anti-patterns** covered: God Object, Spaghetti Code, Hard Coding, Gold Plating, DRY violation, Constructor Overloading, Overuse of Getters/Setters, Premature Optimization, Inheritance Overuse.
+- The **Null Object Pattern** is a small but powerful pattern that eliminates null checks by providing a do-nothing object.
+- Avoiding anti-patterns lets you focus on proper design patterns and build better, more flexible applications.
+
+---
+
 summaries system design tutorial transcript in details along with useful code examples and diagrams
